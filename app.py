@@ -1,6 +1,6 @@
 """Rescue Drone dashboard. Runs fully offline on the ground-station laptop.
 
-Start:  .venv\\Scripts\\streamlit run app.py
+Start:  double-click "Rescue Drone" on the desktop, or run start_app.bat
 """
 import tempfile
 import time
@@ -16,19 +16,26 @@ import rescue_core as rc
 HERE = Path(__file__).parent
 COLORS = {"RED": "#e5484d", "ORANGE": "#f5a524", "YELLOW": "#f2d13a"}
 BOX = {"people": sv.Color.from_hex("#3b82f6"), "body": sv.Color.from_hex("#e5484d"),
-       "thermal": sv.Color.from_hex("#f97316")}
+       "thermal": sv.Color.from_hex("#22c55e")}
+SAMPLES = {"Sample photos (colour)": HERE / "test_images", "Sample photos (thermal)": HERE / "thermal_test"}
+MAX_SIDE = 1600  # shrink huge frames (e.g. 4K) for speed
 
-st.set_page_config(page_title="Rescue Drone", layout="wide")
+st.set_page_config(page_title="Rescue Drone", page_icon="🚁", layout="wide")
 
 
-@st.cache_resource(show_spinner="Loading detection models onto the GPU...")
+@st.cache_resource(show_spinner="Loading detection models onto the GPU (first time ~20 s)...")
 def get_model(name):
     return rc.load(name)
 
 
+missing = [cfg["file"] for cfg in rc.MODELS.values() if not (HERE / "models" / cfg["file"]).exists()]
+if missing:
+    st.error(f"Model files missing in the models folder: {', '.join(missing)}")
+    st.stop()
+
 # ---------------- sidebar ----------------
-st.sidebar.title("ðŸš Rescue Drone")
-src_kind = st.sidebar.radio("Video source", ["Test images", "Video file", "Webcam / capture card"])
+st.sidebar.title("🚁 Rescue Drone")
+src_kind = st.sidebar.radio("Video source", list(SAMPLES) + ["Video file", "Webcam / capture card"])
 video_path, cam_index = None, 0
 if src_kind == "Video file":
     up = st.sidebar.file_uploader("Drone video", type=["mp4", "mov", "avi", "mkv"])
@@ -39,18 +46,19 @@ if src_kind == "Video file":
 elif src_kind == "Webcam / capture card":
     cam_index = st.sidebar.number_input("Camera number", 0, 9, 0)
 
-use = st.sidebar.multiselect("Detection models", ["people", "body", "thermal"], default=["people", "body"],
-                             help="people = from above | body = head/limbs in rubble | thermal = heat camera")
+default_models = ["thermal"] if "thermal" in src_kind else ["people", "body"]
+use = st.sidebar.multiselect("Detection models", ["people", "body", "thermal"], default=default_models,
+                             help="people = seen from above | body = head/limbs in rubble | thermal = heat camera")
 conf = st.sidebar.slider("Confidence threshold", 0.10, 0.90, 0.25, 0.05,
                          help="Rescue default 0.25: a false alarm is better than a missed person")
 alt = st.sidebar.slider("Drone height (m)", 5, 60, 15)
 hazard = st.sidebar.selectbox("Danger in this area", list(rc.HAZARDS))
 minutes = st.sidebar.slider("Minutes since disaster", 0, 240, 30)
-every = st.sidebar.slider("Run detection every N frames", 1, 10, 2, help="Higher = faster video, fewer checks")
-run = st.sidebar.toggle("â–¶ Start scanning")
+every = st.sidebar.slider("Check every N frames", 1, 10, 2, help="Higher = smoother video, fewer checks")
+run = st.sidebar.toggle("▶ Start scanning")
 if st.sidebar.button("Clear alerts"):
     st.session_state.pop("book", None)
-st.sidebar.caption("GPS is simulated (lawnmower path near IIT Bombay) until ArduPilot telemetry is connected.")
+st.sidebar.caption("GPS is simulated (search path near IIT Bombay) until ArduPilot telemetry is connected.")
 
 # ---------------- layout ----------------
 st.title("Search & Rescue Scan")
@@ -70,16 +78,28 @@ drone: rc.SimDrone = st.session_state.setdefault("drone", rc.SimDrone())
 drone.alt_m = alt
 
 
+def shrink(img):
+    h, w = img.shape[:2]
+    s = MAX_SIDE / max(h, w)
+    return cv2.resize(img, (int(w * s), int(h * s))) if s < 1 else img
+
+
 def frames():
-    """Yield BGR frames from the chosen source."""
-    if src_kind == "Test images":
-        files = sorted((HERE / "test_images").glob("*.jpg"))
-        while True:
-            for f in files:
-                img = cv2.imread(str(f))
-                for _ in range(6):  # hold each photo so alerts can confirm (3+ sightings)
-                    yield img
-                    time.sleep(0.15)
+    """Yield BGR frames from the chosen source. Sample photos play once."""
+    if src_kind in SAMPLES:
+        files = sorted(SAMPLES[src_kind].glob("*.jpg"))
+        if not files:
+            st.error(f"No .jpg photos in {SAMPLES[src_kind]}")
+            return
+        for f in files:
+            img = shrink(cv2.imread(str(f)))
+            for _ in range(6):  # hold each photo so alerts confirm (3+ sightings)
+                yield img
+                time.sleep(0.1)
+        return
+    if src_kind == "Video file" and not video_path:
+        st.warning("Upload a video file first.")
+        return
     cap = cv2.VideoCapture(video_path if src_kind == "Video file" else int(cam_index))
     if not cap.isOpened():
         st.error("Could not open the video source.")
@@ -88,7 +108,7 @@ def frames():
         ok, f = cap.read()
         if not ok:
             break
-        yield f
+        yield shrink(f)
     cap.release()
 
 
@@ -110,7 +130,7 @@ def render_side():
                             "Score": a.score, "Conf": round(a.conf, 2),
                             "Lat": round(a.lat, 6), "Lon": round(a.lon, 6)} for i, a in enumerate(alerts)])
         list_ph.dataframe(df.style.map(lambda v: f"background-color:{COLORS.get(v, '')}", subset=["Level"]),
-                          hide_index=True, width='stretch', height=330)
+                          hide_index=True, width="stretch", height=330)
     else:
         list_ph.info("No confirmed alerts yet (needs 3+ sightings).")
     lat, lon = drone.position()
@@ -122,7 +142,7 @@ def render_side():
         for c, a in zip(cols, alerts[:3]):
             if a.snapshot is not None and a.snapshot.size:
                 c.image(cv2.cvtColor(a.snapshot, cv2.COLOR_BGR2RGB),
-                        caption=f"{a.level} Â· {a.label} Â· {a.score}", width='stretch')
+                        caption=f"{a.level} · {a.label} · {a.score}", width="stretch")
 
 
 render_side()
@@ -143,13 +163,15 @@ if run:
             for name, m in models.items():
                 det = rc.detect(m, name, rgb, conf)
                 last_dets[name] = book.update(name, det, frame, pos, alt, hazard_pts, minutes)
-        video_ph.image(cv2.cvtColor(draw(frame, last_dets), cv2.COLOR_BGR2RGB), width='stretch')
+        video_ph.image(cv2.cvtColor(draw(frame, last_dets), cv2.COLOR_BGR2RGB), width="stretch")
         fps = n / max(time.time() - t0, 1e-6)
         found = sum(len(d) for d in last_dets.values())
-        stats_ph.caption(f"{fps:.1f} FPS Â· {found} in view Â· {len(book.confirmed())} confirmed alerts Â· "
-                         f"drone {alt} m Â· danger: {hazard}")
+        stats_ph.caption(f"{fps:.1f} FPS · {found} in view · {len(book.confirmed())} confirmed alerts · "
+                         f"drone {alt} m · danger: {hazard}")
         if time.time() - last_side > 1.0:
             render_side()
             last_side = time.time()
     render_side()
-    st.success("Video finished.")
+    if n:
+        st.success(f"Scan finished: {n} frames, {len(book.confirmed())} confirmed alerts. "
+                   "Switch 'Start scanning' off and on to scan again.")

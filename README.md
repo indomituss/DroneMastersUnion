@@ -11,14 +11,15 @@ cloud service needed.
 |---|---|---|
 | People from above | People in colour drone video | ~85% of people found on 9 unseen photos from 3 other datasets (143 people) |
 | Body parts | Head, upper limbs, lower limbs, half body, full body in rubble | 94.1% mAP50, 90% recall (own test split) |
-| Thermal | People in thermal camera footage | 93.7% mAP50, ~90% recall on 402 drone thermal validation images |
+| Thermal | People in drone thermal footage | 93.7% mAP50 on 402 validation images; 36/37 people found on unseen HIT-UAV test photos. Does not work on ground-level (eye-height) thermal |
 
 All models are RF-DETR Small, trained on Roboflow and run locally with the `rfdetr` library.
 Flood, fire and landslide are not detected yet; the danger level of an area is set by the operator.
 
 ## Dashboard
 
-- Live video with detection boxes (blue = people, red = body parts, orange = thermal)
+- Sources: sample colour photos, sample thermal photos, a video file, or a webcam / capture card
+- Live video with detection boxes (blue = people, red = body parts, green = thermal)
 - Rescue priority list: an alert is confirmed only after 3+ sightings
 - Map of the drone and every confirmed alert
 - Close-up snapshots of the top alerts, so a person confirms before rescuers are sent
@@ -64,9 +65,13 @@ Put the three model files in `models/` (see [models/README.md](models/README.md)
 
 ## Run
 
+Double-click `start_app.bat`. It starts the app in a minimised server window and opens it in its
+own Edge window (about 4 seconds). Close the minimised "Rescue Drone server" window to stop the app.
+Tip: right-click `start_app.bat` → Send to → Desktop (create shortcut).
+
 ```bash
-# Dashboard (opens on http://localhost:8501)
-.venv\Scripts\streamlit run app.py
+# Dashboard by hand (http://127.0.0.1:8501)
+.venv\Scripts\streamlit run app.py --server.address 127.0.0.1
 
 # Single image or video from the command line
 .venv\Scripts\python detect.py --model people --source photo.jpg --save
@@ -75,7 +80,9 @@ Put the three model files in `models/` (see [models/README.md](models/README.md)
 
 # Checks
 .venv\Scripts\python test_people.py   # people recall on 9 independent images
+.venv\Scripts\python test_thermal.py  # thermal model on drone and ground thermal photos
 .venv\Scripts\python check_loop.py    # dashboard pipeline without the UI
+.venv\Scripts\python check_app.py     # full app test with scanning switched on
 ```
 
 ## Files

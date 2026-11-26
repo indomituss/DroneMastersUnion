@@ -10,3 +10,6 @@ test_images/*
 !test_images/README.md
 test_results/
 *_detected.*
+thermal_test/*
+!thermal_test/README.md
+thermal_results/
