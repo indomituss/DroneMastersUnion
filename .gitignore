@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+
+# Model weights are too large for GitHub (about 127 MB each)
+models/*.pt
+
+# Test media and outputs
+test_images/*
+!test_images/README.md
+test_results/
+*_detected.*
